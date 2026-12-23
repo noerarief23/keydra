@@ -18,6 +18,7 @@ func Check(files []File) []model.Finding {
 	out = append(out, publicEnvVars(files)...)
 	if usesSupabase(files) {
 		out = append(out, supabaseSQL(files)...)
+		out = append(out, supabaseFunctions(files)...)
 	}
 	out = append(out, firebaseRules(files)...)
 	out = append(out, convexFunctions(files)...)
@@ -251,7 +252,7 @@ func supabaseSQL(files []File) []model.Finding {
 			Title:    fmt.Sprintf("Table %q has no Row Level Security in your migrations", t),
 			Severity: model.SeverityForName(t),
 			Category: "Supabase",
-			Detail:   "Supabase exposes public tables through its API. Without RLS the anon key can read and write them. (Heuristic: only SQL files in this repo were checked.)",
+			Detail:   "Supabase exposes public tables through its API. Without RLS the anon key can read and write every table it has been granted. Tables created under the 2026 defaults need an explicit GRANT first; older ones were granted automatically. (Heuristic: only SQL files in this repo were checked.)",
 			Location: created[t].file,
 			Line:     created[t].line,
 			Fix:      fmt.Sprintf("alter table public.%s enable row level security;\n-- then add explicit policies, e.g.\ncreate policy \"own rows\" on public.%s for all to authenticated using (auth.uid() = user_id);", t, t),

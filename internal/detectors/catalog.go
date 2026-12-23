@@ -25,9 +25,11 @@ const (
 var checks = []Entry{
 	{"supabase-service-key-exposed", "critical", "Supabase service_role / secret key shipped to the browser", "Supabase", whereBoth},
 	{"supabase-table-exposed", "high/critical", "Table readable with the public anon key (missing or weak RLS)", "Supabase", whereURL},
+	{"supabase-storage-listable", "high", "Storage bucket whose files can be listed with the public key", "Supabase", whereURL},
 	{"supabase-rls-missing", "high/critical", "Table created in SQL migrations without Row Level Security", "Supabase", whereRepo},
 	{"supabase-rls-disabled", "high", "Row Level Security explicitly disabled", "Supabase", whereRepo},
 	{"supabase-policy-open", "medium/high", "Policy with using (true) open to anon/public", "Supabase", whereRepo},
+	{"supabase-function-exposed", "medium", "SECURITY DEFINER function anyone can call through the API", "Supabase", whereRepo},
 
 	{"firebase-rtdb-open", "high/critical", "Realtime Database readable without login", "Firebase", whereURL},
 	{"firebase-firestore-open", "high/critical", "Firestore collection readable without login", "Firebase", whereURL},

@@ -359,9 +359,11 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 |---|---|---|---|
 | `supabase-service-key-exposed` | critical | Supabase service_role / secret key shipped to the browser | URL + repo |
 | `supabase-table-exposed` | high/critical | Table readable with the public anon key (missing or weak RLS) | URL |
+| `supabase-storage-listable` | high | Storage bucket whose files can be listed with the public key | URL |
 | `supabase-rls-missing` | high/critical | Table created in SQL migrations without Row Level Security | Repo |
 | `supabase-rls-disabled` | high | Row Level Security explicitly disabled | Repo |
 | `supabase-policy-open` | medium/high | Policy with using (true) open to anon/public | Repo |
+| `supabase-function-exposed` | medium | SECURITY DEFINER function anyone can call through the API | Repo |
 
 **Firebase**
 

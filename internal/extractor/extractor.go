@@ -22,6 +22,7 @@ const (
 type SupabaseKey struct {
 	Value string
 	Role  string
+	Ref   string // project the key belongs to; empty when the key does not say
 }
 
 // Firebase groups the web-config fields found in client code.
@@ -34,14 +35,16 @@ type Firebase struct {
 
 // Config is everything extracted from one or more files.
 type Config struct {
-	SupabaseURLs []string
-	SupabaseKeys []SupabaseKey
-	Tables       []string
-	Firebase     Firebase
-	Collections  []string
-	Appwrite     Appwrite
-	PocketBase   []string
-	Convex       Convex
+	SupabaseURLs    []string
+	SupabaseKeys    []SupabaseKey
+	SupabaseBuckets []string
+	SupabaseRPCs    []string // database functions; reported, never called
+	Tables          []string
+	Firebase        Firebase
+	Collections     []string
+	Appwrite        Appwrite
+	PocketBase      []string
+	Convex          Convex
 }
 
 var (
@@ -50,6 +53,10 @@ var (
 	sbPubRe    = regexp.MustCompile(`\bsb_publishable_[A-Za-z0-9_\-]{20,}`)
 	sbSecretRe = regexp.MustCompile(`\bsb_secret_[A-Za-z0-9_\-]{20,}`)
 	tableRe    = regexp.MustCompile("\\.from\\(\\s*[\"'`]([A-Za-z0-9_]+)[\"'`]\\s*\\)")
+
+	restTableRe = regexp.MustCompile(`/rest/v1/([A-Za-z0-9_]+)`)
+	sbBucketRe  = regexp.MustCompile("(?:\\bstorage\\s*\\.\\s*from\\(\\s*[\"'`]|/storage/v1/(?:object|render/image)/public/)([A-Za-z0-9_][A-Za-z0-9_.\\- ]{0,99})[\"'`/]")
+	sbRPCRe     = regexp.MustCompile("(?:\\.rpc\\(\\s*[\"'`]|/rest/v1/rpc/)([A-Za-z0-9_]+)")
 
 	fbKeyRe    = regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}\b`)
 	fbProjRe   = regexp.MustCompile(`projectId["']?\s*:\s*["']([a-z0-9\-]{4,40})["']`)
@@ -64,8 +71,8 @@ func Extract(body string) Config {
 	c.SupabaseURLs = sbURLRe.FindAllString(body, -1)
 
 	for _, tok := range jwtRe.FindAllString(body, -1) {
-		if role, ok := supabaseJWTRole(tok); ok {
-			c.SupabaseKeys = append(c.SupabaseKeys, SupabaseKey{Value: tok, Role: role})
+		if role, ref, ok := supabaseJWT(tok); ok {
+			c.SupabaseKeys = append(c.SupabaseKeys, SupabaseKey{Value: tok, Role: role, Ref: ref})
 		}
 	}
 	for _, k := range sbPubRe.FindAllString(body, -1) {
@@ -85,6 +92,13 @@ func Extract(body string) Config {
 		}
 		c.Tables = append(c.Tables, body[m[2]:m[3]])
 	}
+	for _, t := range submatches(restTableRe, body) {
+		if t != "rpc" {
+			c.Tables = append(c.Tables, t)
+		}
+	}
+	c.SupabaseBuckets = submatches(sbBucketRe, body)
+	c.SupabaseRPCs = submatches(sbRPCRe, body)
 
 	c.Firebase.APIKeys = fbKeyRe.FindAllString(body, -1)
 	c.Firebase.ProjectIDs = submatches(fbProjRe, body)
@@ -102,6 +116,8 @@ func Extract(body string) Config {
 func (c Config) Merge(o Config) Config {
 	c.SupabaseURLs = append(c.SupabaseURLs, o.SupabaseURLs...)
 	c.SupabaseKeys = append(c.SupabaseKeys, o.SupabaseKeys...)
+	c.SupabaseBuckets = append(c.SupabaseBuckets, o.SupabaseBuckets...)
+	c.SupabaseRPCs = append(c.SupabaseRPCs, o.SupabaseRPCs...)
 	c.Tables = append(c.Tables, o.Tables...)
 	c.Collections = append(c.Collections, o.Collections...)
 	c.Firebase.APIKeys = append(c.Firebase.APIKeys, o.Firebase.APIKeys...)
@@ -130,6 +146,8 @@ func (c Config) HasFirebase() bool {
 
 func (c Config) normalize() Config {
 	c.SupabaseURLs = uniq(c.SupabaseURLs)
+	c.SupabaseBuckets = uniq(c.SupabaseBuckets)
+	c.SupabaseRPCs = uniq(c.SupabaseRPCs)
 	c.Tables = uniq(c.Tables)
 	c.Collections = uniq(c.Collections)
 	c.Firebase.APIKeys = uniq(c.Firebase.APIKeys)
@@ -157,16 +175,16 @@ func (c Config) normalize() Config {
 	return c
 }
 
-// supabaseJWTRole decodes a JWT payload (without verifying it) and returns
-// its role if the token looks like a Supabase key.
-func supabaseJWTRole(token string) (string, bool) {
+// supabaseJWT decodes a JWT payload (without verifying it) and returns its
+// role and project ref if the token looks like a Supabase key.
+func supabaseJWT(token string) (role, ref string, ok bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", false
+		return "", "", false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	var p struct {
 		Iss  string `json:"iss"`
@@ -174,16 +192,16 @@ func supabaseJWTRole(token string) (string, bool) {
 		Role string `json:"role"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
-		return "", false
+		return "", "", false
 	}
 	if !strings.Contains(p.Iss, "supabase") && p.Ref == "" {
-		return "", false
+		return "", "", false
 	}
 	switch p.Role {
 	case RoleAnon, RoleServiceRole:
-		return p.Role, true
+		return p.Role, p.Ref, true
 	}
-	return "", false
+	return "", "", false
 }
 
 func submatches(re *regexp.Regexp, s string) []string {
