@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // JSON writes the report as indented JSON.

@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/drau6/keydra/internal/extractor"
+	"github.com/noerarief23/keydra/internal/extractor"
 )
 
 func ids(res Result) map[string]int {

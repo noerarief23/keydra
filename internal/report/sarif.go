@@ -7,8 +7,8 @@ import (
 	"io"
 	"sort"
 
-	"github.com/drau6/keydra/internal/detectors"
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/detectors"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // SARIF 2.1.0 output, suitable for GitHub code scanning
@@ -205,7 +205,7 @@ func buildSarifRun(r *model.Report, names map[string]string, version string) sar
 		Tool: sarifTool{Driver: sarifDriver{
 			Name:           "keydra",
 			Version:        version,
-			InformationURI: "https://github.com/drau6/keydra",
+			InformationURI: "https://github.com/noerarief23/keydra",
 			Rules:          outRules,
 		}},
 		Results: results,

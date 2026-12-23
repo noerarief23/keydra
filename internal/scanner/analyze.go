@@ -5,11 +5,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/drau6/keydra/internal/detectors"
-	"github.com/drau6/keydra/internal/extractor"
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/validate"
+	"github.com/noerarief23/keydra/internal/detectors"
+	"github.com/noerarief23/keydra/internal/extractor"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/validate"
 )
 
 // collector accumulates de-duplicated findings into a report.

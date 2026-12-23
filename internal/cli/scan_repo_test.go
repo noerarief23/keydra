@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // TestScanRepoModeRegression guards against a silent exit-2 regression: when

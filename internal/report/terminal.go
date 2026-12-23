@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 const (

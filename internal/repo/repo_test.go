@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 func TestIgnoreMatching(t *testing.T) {

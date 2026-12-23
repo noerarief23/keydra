@@ -41,15 +41,11 @@ based on `go.mod`.
 **2. Get the code and build it.**
 
 ```bash
-unzip keydra.zip && cd keydra      # or: git clone <your repo> && cd keydra
+git clone https://github.com/noerarief23/keydra && cd keydra
 go build -o bin/keydra ./cmd/keydra   # or: make build
 ```
 
 Windows (PowerShell): `go build -o bin\keydra.exe ./cmd/keydra`
-
-You do not need to rename the module to build locally. Replace
-`github.com/drau6/keydra` with your own path only when you publish the repo
-(or if you want `go install github.com/<you>/keydra/cmd/keydra@latest` to work).
 
 **3. Run your first scan.**
 
@@ -84,11 +80,10 @@ than the banner (`COLUMNS`), or with `--no-banner`.
 ## Install
 
 ```
-go install github.com/drau6/keydra/cmd/keydra@latest
+go install github.com/noerarief23/keydra/cmd/keydra@latest
 ```
 
-(after you have replaced `yourname` and pushed the repo), or `make build` and use
-`bin/keydra`.
+or `make build` and use `bin/keydra`.
 
 ## Usage
 
@@ -261,7 +256,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: stable }
-      - run: go install github.com/drau6/keydra/cmd/keydra@latest
+      - run: go install github.com/noerarief23/keydra/cmd/keydra@latest
       - run: keydra scan --repo . --format sarif --fail-on never > keydra.sarif
       - uses: github/codeql-action/upload-sarif@v3
         with: { sarif_file: keydra.sarif }
@@ -498,3 +493,9 @@ Checks that are not regex rules (probes, repo checks) are listed in
 * Authenticated scanning (cookie/header) for pages behind a login
 * Nested sitemap indexes
 * More detectors: Cloudflare, Vercel, Railway, PlanetScale, Resend domains
+
+## Credits and license
+
+This is an independently developed fork of
+[drau6/keydra](https://github.com/drau6/keydra), based on its v1.1.0 release.
+Both are licensed under the [Apache License 2.0](LICENSE).

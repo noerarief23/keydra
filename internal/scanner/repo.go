@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/repo"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/repo"
 )
 
 // RepoOptions configures a source-tree scan.

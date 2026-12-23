@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/buildinfo"
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/report"
-	"github.com/drau6/keydra/internal/scanner"
+	"github.com/noerarief23/keydra/internal/buildinfo"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/report"
+	"github.com/noerarief23/keydra/internal/scanner"
 )
 
 func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -34,7 +34,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		tables     = fs.String("tables", "", "comma-separated Supabase table names to probe even if auto-discovery finds none")
 		noBanner   = fs.Bool("no-banner", false, "print a one-line title instead of the ASCII-art banner")
 		thirdParty = fs.Bool("third-party", false, "also scan scripts hosted on other origins")
-		userAgent  = fs.String("user-agent", fmt.Sprintf("keydra/%s (+https://github.com/drau6/keydra)", buildinfo.Current()), "User-Agent header")
+		userAgent  = fs.String("user-agent", fmt.Sprintf("keydra/%s (+https://github.com/noerarief23/keydra)", buildinfo.Current()), "User-Agent header")
 		failOn     = fs.String("fail-on", "high", "exit with code 1 if a finding of this severity or higher exists (info|low|medium|high|critical|never)")
 		colorMode  = fs.String("color", "auto", "colored output: auto|always|never")
 		noColor    = fs.Bool("no-color", false, "disable colored output (same as --color=never)")

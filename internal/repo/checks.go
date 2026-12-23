@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // Check runs all repository-level checks. These are heuristics over source

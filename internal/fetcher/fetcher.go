@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drau6/keydra/internal/netutil"
+	"github.com/noerarief23/keydra/internal/netutil"
 )
 
 // Options controls crawl limits.
