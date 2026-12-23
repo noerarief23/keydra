@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 func TestMaskSecret(t *testing.T) {

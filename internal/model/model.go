@@ -2,6 +2,8 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -60,6 +62,7 @@ type Finding struct {
 	Evidence string   `json:"evidence,omitempty"` // matched value; may be a live credential
 	Secret   bool     `json:"-"`                  // Evidence is a credential and must be redacted in shared output
 	Location string   `json:"location,omitempty"`
+	Line     int      `json:"line,omitempty"` // 1-based line in Location; repo mode only
 	Fix      string   `json:"fix,omitempty"`
 	// Verified is set by opt-in live key validation: "active" (the provider
 	// confirmed the credential works), "rejected" (revoked or fake) or
@@ -76,6 +79,33 @@ type Report struct {
 	PagesScanned int           `json:"pages_scanned,omitempty"`
 	FilesScanned int           `json:"files_scanned"`
 	Probed       bool          `json:"probed"`
+	Suppressed   int           `json:"suppressed,omitempty"` // findings hidden by --baseline
 	Warnings     []string      `json:"warnings,omitempty"`
 	Findings     []Finding     `json:"findings"`
+}
+
+// URI returns where f was found, falling back to the scan target for findings
+// that have no location of their own.
+func (r *Report) URI(f Finding) string {
+	switch {
+	case f.Location != "":
+		return f.Location
+	case r.Mode == "repo":
+		return "."
+	default:
+		return r.Target
+	}
+}
+
+// Fingerprint identifies a finding across scans. It leaves the line number out
+// on purpose, so unrelated edits above a finding do not make it look new. The
+// evidence only goes in as part of the hash.
+func (r *Report) Fingerprint(f Finding) string {
+	sum := sha256.Sum256([]byte(f.ID + "|" + r.URI(f) + "|" + f.Title + "|" + f.Evidence))
+	return hex.EncodeToString(sum[:16])
+}
+
+// LineAt converts a byte offset in body to a 1-based line number.
+func LineAt(body string, offset int) int {
+	return 1 + strings.Count(body[:offset], "\n")
 }

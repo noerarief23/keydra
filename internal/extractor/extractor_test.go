@@ -88,3 +88,21 @@ func TestExtractNewBackends(t *testing.T) {
 		t.Errorf("convex: %+v", c.Convex)
 	}
 }
+
+func TestExtractSupabaseNames(t *testing.T) {
+	c := Extract("e.storage.from(\"user-docs\").upload(); sb\n .storage\n .from('avatars').list(); s.storage.from(bucketVar);" +
+		"img = `${u}/storage/v1/object/public/banners/a.png`; fetch(`${u}/rest/v1/orders?select=*`);" +
+		"sb.rpc('get_stats', {}); fetch(u + \"/rest/v1/rpc/reset_all\"); k='" + fakeJWT(`{"iss":"supabase","ref":"proj1","role":"anon"}`) + "'")
+	for name, got := range map[string][2]string{
+		"buckets": {strings.Join(c.SupabaseBuckets, ","), "avatars,banners,user-docs"},
+		"tables":  {strings.Join(c.Tables, ","), "orders"},
+		"rpcs":    {strings.Join(c.SupabaseRPCs, ","), "get_stats,reset_all"},
+	} {
+		if got[0] != got[1] {
+			t.Errorf("%s = %s, want %s", name, got[0], got[1])
+		}
+	}
+	if len(c.SupabaseKeys) != 1 || c.SupabaseKeys[0].Ref != "proj1" {
+		t.Errorf("keys = %+v", c.SupabaseKeys)
+	}
+}

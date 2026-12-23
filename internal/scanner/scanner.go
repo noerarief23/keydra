@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/netutil"
-	"github.com/drau6/keydra/internal/probe"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/netutil"
+	"github.com/noerarief23/keydra/internal/probe"
 )
 
 // Options configures a scan of a deployed app.

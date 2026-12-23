@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 func sample() *model.Report {

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/validate"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/validate"
 )
 
 // TestValidationAttribution guards two attribution bugs in live key

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/repo"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/repo"
 )
 
 // RepoOptions configures a source-tree scan.
@@ -28,6 +28,10 @@ func RunRepo(ctx context.Context, dir string, opts RepoOptions) (*model.Report, 
 	files, warnings, err := repo.Walk(abs, repo.WalkOptions{MaxFiles: opts.MaxFiles})
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", dir, err)
+	}
+
+	if n := repo.SkipMarkedLines(files); n > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d line(s) marked %s were skipped", n, repo.IgnoreMarker))
 	}
 
 	rep := &model.Report{

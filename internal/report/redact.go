@@ -1,6 +1,6 @@
 package report
 
-import "github.com/drau6/keydra/internal/model"
+import "github.com/noerarief23/keydra/internal/model"
 
 // MaskSecret keeps a short recognizable prefix and suffix while hiding the
 // body of a credential. Short values are fully redacted so no live key can be

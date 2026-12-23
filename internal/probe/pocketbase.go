@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/drau6/keydra/internal/extractor"
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/extractor"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // PocketBase checks whether collections referenced by the app can be listed

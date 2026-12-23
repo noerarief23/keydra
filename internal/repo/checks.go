@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // Check runs all repository-level checks. These are heuristics over source
@@ -18,6 +18,7 @@ func Check(files []File) []model.Finding {
 	out = append(out, publicEnvVars(files)...)
 	if usesSupabase(files) {
 		out = append(out, supabaseSQL(files)...)
+		out = append(out, supabaseFunctions(files)...)
 	}
 	out = append(out, firebaseRules(files)...)
 	out = append(out, convexFunctions(files)...)
@@ -53,21 +54,30 @@ var publicEnvRe = regexp.MustCompile(`\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLI
 // carrying a real key ("your_key_here", "<token>", "changeme", ...).
 var placeholderValueRe = regexp.MustCompile(`(?i)^(?:your[-_ ]|<[^>]*>|changeme|change[-_ ]?me|placeholder|example|sample|dummy|fake|todo|replace[-_ ]?me|xxx+|\.{3}|redacted|\$\{?[a-z_])`)
 
+// place is where a named thing was first seen.
+type place struct {
+	file string
+	line int
+}
+
 func publicEnvVars(files []File) []model.Finding {
-	first := map[string]string{}
+	first := map[string]place{}
 	for _, f := range files {
 		base := path.Base(f.Rel)
 		if isEnvTemplateName(base) || isDocName(base) {
 			continue
 		}
-		for _, name := range publicEnvRe.FindAllString(f.Body, -1) {
+		for _, m := range findAll(publicEnvRe, f.Body) {
+			name, line := m.groups[0], model.LineAt(f.Body, m.offset)
 			// A real .env file only counts when it assigns a real value. This
 			// keeps empty or placeholder entries and comments from firing.
-			if f.IsEnv && !envHasRealValue(f.Body, name) {
-				continue
+			if f.IsEnv {
+				if line = envRealValueLine(f.Body, name); line == 0 {
+					continue
+				}
 			}
 			if _, ok := first[name]; !ok {
-				first[name] = f.Rel
+				first[name] = place{f.Rel, line}
 			}
 		}
 	}
@@ -86,7 +96,8 @@ func publicEnvVars(files []File) []model.Finding {
 			Category: "Repository",
 			Detail:   "Variables with this prefix are inlined into client-side JavaScript at build time, so anything secret stored in them is public.",
 			Evidence: n,
-			Location: first[n],
+			Location: first[n].file,
+			Line:     first[n].line,
 			Fix:      "Rename it without the public prefix, read it only in server code (API route, server action, edge function), and rotate the key if it was ever deployed.",
 		})
 	}
@@ -101,10 +112,11 @@ func isDocName(base string) bool {
 	return false
 }
 
-// envHasRealValue reports whether the env file assigns name a non-empty,
-// non-placeholder value. A mention in a comment does not count.
-func envHasRealValue(body, name string) bool {
-	for _, line := range strings.Split(body, "\n") {
+// envRealValueLine returns the line on which the env file assigns name a
+// non-empty, non-placeholder value, or 0 if it does not. A mention in a comment
+// does not count.
+func envRealValueLine(body, name string) int {
+	for i, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		line = strings.TrimPrefix(line, "export ")
 		key, value, ok := strings.Cut(line, "=")
@@ -112,9 +124,12 @@ func envHasRealValue(body, name string) bool {
 			continue
 		}
 		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		return value != "" && !placeholderValueRe.MatchString(value)
+		if value == "" || placeholderValueRe.MatchString(value) {
+			return 0
+		}
+		return i + 1
 	}
-	return false
+	return 0
 }
 
 // ---- Supabase SQL migrations ----
@@ -125,7 +140,7 @@ var (
 	createTableRe   = regexp.MustCompile(`(?i)\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?`)
 	enableRLSRe     = regexp.MustCompile(`(?i)\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?\s+enable\s+row\s+level\s+security`)
 	disableRLSRe    = regexp.MustCompile(`(?i)\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?\s+disable\s+row\s+level\s+security`)
-	policyRe        = regexp.MustCompile(`(?is)^\s*create\s+policy\s+(?:"[^"]*"|\S+)\s+on\s+(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?(.*)$`)
+	policyRe        = regexp.MustCompile(`(?is)^\s*create\s+policy\s+("[^"]*"|\S+)\s+on\s+(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?(.*)$`)
 	alwaysTrueRe    = regexp.MustCompile(`(?is)\b(?:using|with\s+check)\s*\(\s*true\s*\)`)
 	writeClauseRe   = regexp.MustCompile(`(?is)\bfor\s+(?:insert|update|delete|all)\b`)
 	forClauseRe     = regexp.MustCompile(`(?is)\bfor\s+(?:select|insert|update|delete|all)\b`)
@@ -149,7 +164,7 @@ func usesSupabase(files []File) bool {
 func publicTable(schema string) bool { return schema == "" || strings.EqualFold(schema, "public") }
 
 func supabaseSQL(files []File) []model.Finding {
-	created := map[string]string{} // table -> file
+	created := map[string]place{}
 	enabled := map[string]bool{}
 	var out []model.Finding
 
@@ -157,12 +172,14 @@ func supabaseSQL(files []File) []model.Finding {
 		if !strings.HasSuffix(strings.ToLower(f.Rel), ".sql") {
 			continue
 		}
-		sql := sqlBlockComment.ReplaceAllString(sqlLineComment.ReplaceAllString(f.Body, ""), "")
+		// Comments become spaces so offsets still map to the original lines.
+		sql := sqlLineComment.ReplaceAllStringFunc(f.Body, blank)
+		sql = sqlBlockComment.ReplaceAllStringFunc(sql, blank)
 
-		for _, m := range createTableRe.FindAllStringSubmatch(sql, -1) {
-			if publicTable(m[1]) {
-				if _, ok := created[strings.ToLower(m[2])]; !ok {
-					created[strings.ToLower(m[2])] = f.Rel
+		for _, m := range findAll(createTableRe, sql) {
+			if table := strings.ToLower(m.groups[2]); publicTable(m.groups[1]) {
+				if _, ok := created[table]; !ok {
+					created[table] = place{f.Rel, model.LineAt(sql, m.offset)}
 				}
 			}
 		}
@@ -171,26 +188,31 @@ func supabaseSQL(files []File) []model.Finding {
 				enabled[strings.ToLower(m[2])] = true
 			}
 		}
-		for _, m := range disableRLSRe.FindAllStringSubmatch(sql, -1) {
-			if publicTable(m[1]) {
+		for _, m := range findAll(disableRLSRe, sql) {
+			if publicTable(m.groups[1]) {
 				out = append(out, model.Finding{
 					ID:       "supabase-rls-disabled",
-					Title:    fmt.Sprintf("Row Level Security is explicitly disabled on %q", m[2]),
+					Title:    fmt.Sprintf("Row Level Security is explicitly disabled on %q", m.groups[2]),
 					Severity: model.High,
 					Category: "Supabase",
 					Detail:   "With RLS off, the public anon key can read and write this table through the API.",
 					Location: f.Rel,
-					Fix:      fmt.Sprintf("alter table public.%s enable row level security;", m[2]),
+					Line:     model.LineAt(sql, m.offset),
+					Fix:      fmt.Sprintf("alter table public.%s enable row level security;", m.groups[2]),
 				})
 			}
 		}
 
+		next := 0
 		for _, stmt := range strings.Split(sql, ";") {
+			start := next
+			next += len(stmt) + 1
 			m := policyRe.FindStringSubmatch(stmt)
-			if m == nil || !publicTable(m[1]) {
+			if m == nil || !publicTable(m[2]) {
 				continue
 			}
-			rest := m[3]
+			start += len(stmt) - len(strings.TrimLeft(stmt, " \t\r\n"))
+			rest := m[4]
 			if !alwaysTrueRe.MatchString(rest) {
 				continue
 			}
@@ -204,11 +226,13 @@ func supabaseSQL(files []File) []model.Finding {
 			}
 			out = append(out, model.Finding{
 				ID:       "supabase-policy-open",
-				Title:    fmt.Sprintf("Policy on %q lets anyone %s", m[2], what),
+				Title:    fmt.Sprintf("Policy on %q lets anyone %s", m[3], what),
 				Severity: sev,
 				Category: "Supabase",
 				Detail:   "The policy condition is always true and is not limited to logged-in users. Fine for genuinely public data, dangerous otherwise.",
+				Evidence: "policy " + m[1],
 				Location: f.Rel,
+				Line:     model.LineAt(sql, start),
 				Fix:      "Restrict the role (`to authenticated`) and scope rows, e.g. `using (auth.uid() = user_id)`.",
 			})
 		}
@@ -228,8 +252,9 @@ func supabaseSQL(files []File) []model.Finding {
 			Title:    fmt.Sprintf("Table %q has no Row Level Security in your migrations", t),
 			Severity: model.SeverityForName(t),
 			Category: "Supabase",
-			Detail:   "Supabase exposes public tables through its API. Without RLS the anon key can read and write them. (Heuristic: only SQL files in this repo were checked.)",
-			Location: created[t],
+			Detail:   "Supabase exposes public tables through its API. Without RLS the anon key can read and write every table it has been granted. Tables created under the 2026 defaults need an explicit GRANT first; older ones were granted automatically. (Heuristic: only SQL files in this repo were checked.)",
+			Location: created[t].file,
+			Line:     created[t].line,
 			Fix:      fmt.Sprintf("alter table public.%s enable row level security;\n-- then add explicit policies, e.g.\ncreate policy \"own rows\" on public.%s for all to authenticated using (auth.uid() = user_id);", t, t),
 		})
 	}
@@ -240,6 +265,7 @@ func supabaseSQL(files []File) []model.Finding {
 
 var (
 	fsAllowTrueRe = regexp.MustCompile(`(?i)allow\s+([a-z, ]+?)\s*:\s*if\s+true\b`)
+	fsAllowAnyRe  = regexp.MustCompile(`\ballow\s+((?:read|write|get|list|create|update|delete)(?:\s*,\s*(?:read|write|get|list|create|update|delete))*)\s*;`)
 	fsTestModeRe  = regexp.MustCompile(`(?i)request\.time\s*<\s*timestamp\.date\(`)
 	rtdbOpenRe    = regexp.MustCompile(`(?i)"\.(read|write)"\s*:\s*(?:true|"true")`)
 	writeOpsRe    = regexp.MustCompile(`(?i)write|create|update|delete`)
@@ -251,22 +277,27 @@ func firebaseRules(files []File) []model.Finding {
 		base := strings.ToLower(path.Base(f.Rel))
 		switch {
 		case strings.HasSuffix(base, ".rules"):
-			for _, m := range fsAllowTrueRe.FindAllStringSubmatch(f.Body, -1) {
+			rules := blankRulesComments(f.Body)
+			// "allow read;" with no condition means the same as "if true".
+			open := append(findAll(fsAllowTrueRe, rules), findAll(fsAllowAnyRe, rules)...)
+			for _, m := range open {
+				ops := strings.Join(strings.Fields(m.groups[1]), " ")
 				sev, what := model.High, "read"
-				if writeOpsRe.MatchString(m[1]) {
+				if writeOpsRe.MatchString(ops) {
 					sev, what = model.Critical, "write"
 				}
 				out = append(out, model.Finding{
 					ID:       "firebase-rules-open",
-					Title:    fmt.Sprintf("%s rule allows anyone to %s (%s)", base, what, strings.TrimSpace(m[1])),
+					Title:    fmt.Sprintf("%s rule allows anyone to %s (%s)", base, what, ops),
 					Severity: sev,
 					Category: "Firebase",
-					Detail:   "`if true` grants access to every visitor on the internet, logged in or not.",
+					Detail:   "A rule with `if true`, or with no condition at all, grants access to every visitor on the internet, logged in or not.",
 					Location: f.Rel,
+					Line:     model.LineAt(rules, m.offset),
 					Fix:      "Require login and ownership, e.g. `allow read, write: if request.auth != null && request.auth.uid == resource.data.userId;`",
 				})
 			}
-			if fsTestModeRe.MatchString(f.Body) {
+			if loc := fsTestModeRe.FindStringIndex(rules); loc != nil {
 				out = append(out, model.Finding{
 					ID:       "firebase-rules-test-mode",
 					Title:    fmt.Sprintf("%s still uses time-limited test-mode rules", base),
@@ -274,22 +305,25 @@ func firebaseRules(files []File) []model.Finding {
 					Category: "Firebase",
 					Detail:   "Test-mode rules are fully open until the given date, and many projects forget to replace them.",
 					Location: f.Rel,
+					Line:     model.LineAt(rules, loc[0]),
 					Fix:      "Replace the `request.time < timestamp.date(...)` rule with authentication- and ownership-based rules.",
 				})
 			}
 		case base == "database.rules.json":
-			for _, m := range rtdbOpenRe.FindAllStringSubmatch(f.Body, -1) {
+			for _, m := range findAll(rtdbOpenRe, f.Body) {
+				op := strings.ToLower(m.groups[1])
 				sev := model.High
-				if strings.EqualFold(m[1], "write") {
+				if op == "write" {
 					sev = model.Critical
 				}
 				out = append(out, model.Finding{
 					ID:       "firebase-rules-open",
-					Title:    fmt.Sprintf("Realtime Database rules set .%s to true", strings.ToLower(m[1])),
+					Title:    fmt.Sprintf("Realtime Database rules set .%s to true", op),
 					Severity: sev,
 					Category: "Firebase",
 					Detail:   "Anyone can access the data without logging in.",
 					Location: f.Rel,
+					Line:     model.LineAt(f.Body, m.offset),
 					Fix:      "Use `\"auth != null\"` at minimum, and per-user rules such as `\"auth.uid === $uid\"`.",
 				})
 			}
@@ -321,8 +355,12 @@ func convexFunctions(files []File) []model.Finding {
 			continue
 		}
 		var names []string
-		for _, m := range convexFnRe.FindAllStringSubmatch(f.Body, -1) {
-			names = append(names, m[1])
+		line := 0
+		for _, m := range findAll(convexFnRe, f.Body) {
+			if line == 0 {
+				line = model.LineAt(f.Body, m.offset)
+			}
+			names = append(names, m.groups[1])
 		}
 		if len(names) == 0 || strings.Contains(f.Body, "getUserIdentity") || strings.Contains(f.Body, "getAuthUserId") {
 			continue
@@ -339,6 +377,7 @@ func convexFunctions(files []File) []model.Finding {
 			Detail:   "query/mutation/action functions are callable by anyone with your deployment URL. (Heuristic: confirm whether this data is meant to be public.)",
 			Evidence: strings.Join(shown, ", "),
 			Location: f.Rel,
+			Line:     line,
 			Fix:      "Add `const identity = await ctx.auth.getUserIdentity(); if (!identity) throw new Error(\"Not authenticated\");`, scope data by identity.subject, and use internalQuery/internalMutation for server-only logic.",
 		})
 	}

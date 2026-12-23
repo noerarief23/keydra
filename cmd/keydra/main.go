@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/drau6/keydra/internal/cli"
+	"github.com/noerarief23/keydra/internal/cli"
 )
 
 func main() {

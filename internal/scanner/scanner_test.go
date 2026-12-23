@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 func TestNormalizeURL(t *testing.T) {

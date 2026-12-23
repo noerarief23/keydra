@@ -3,13 +3,15 @@ package scanner
 import (
 	"context"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/detectors"
-	"github.com/drau6/keydra/internal/extractor"
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/validate"
+	"github.com/noerarief23/keydra/internal/detectors"
+	"github.com/noerarief23/keydra/internal/extractor"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/validate"
 )
 
 // collector accumulates de-duplicated findings into a report.
@@ -45,7 +47,7 @@ func (c *collector) enableValidation(timeout time.Duration) {
 }
 
 func (c *collector) add(f model.Finding) *model.Finding {
-	key := f.ID + "\x00" + f.Title + "\x00" + f.Evidence + "\x00" + f.Location
+	key := f.ID + "\x00" + f.Title + "\x00" + f.Evidence + "\x00" + f.Location + "\x00" + strconv.Itoa(f.Line)
 	if c.seen[key] {
 		return nil
 	}
@@ -89,26 +91,67 @@ func (c *collector) runValidation(ctx context.Context) {
 // analyze runs the static checks shared by web and repo mode over assets and
 // returns the backend configuration discovered in them.
 func (c *collector) analyze(assets []fetcher.Asset) extractor.Config {
+	// Line numbers and "source" wording only make sense for a source tree: a
+	// deployed bundle is usually one long line that every visitor downloads.
+	inRepo := c.rep.Mode == "repo"
+	where, detail := "exposed in client code", "This value ships to every visitor's browser and can be copied by anyone."
+	if inRepo {
+		where = "found in source code"
+		detail = "This value is hardcoded in your source tree. Anyone who can read the repository can use it, and so can every visitor if this file ends up in the browser bundle."
+	}
+
 	var cfg extractor.Config
 	for _, a := range assets {
+		found := extractor.Extract(a.Body)
+		cfg = cfg.Merge(found)
+		line := func(offset int) int {
+			if !inRepo {
+				return 0
+			}
+			return model.LineAt(a.Body, offset)
+		}
+
+		reported := map[string]bool{}
+		for _, k := range found.SupabaseKeys {
+			if k.Role != extractor.RoleServiceRole && k.Role != extractor.RoleSecret {
+				continue
+			}
+			reported[k.Value] = true
+			c.add(model.Finding{
+				ID:       "supabase-service-key-exposed",
+				Title:    "Supabase service/secret key " + where,
+				Severity: model.Critical,
+				Category: "Supabase",
+				Detail:   "This key bypasses Row Level Security. Whoever holds it has full read/write access to the whole database.",
+				Evidence: k.Value,
+				Secret:   true,
+				Location: a.URL,
+				Line:     line(strings.Index(a.Body, k.Value)),
+				Fix:      "Rotate the key in Supabase → Project Settings → API now, remove it from the frontend and use it only from server-side code.",
+			})
+		}
+
 		for _, m := range detectors.Scan(a.Body) {
+			// The entropy heuristic also sees the key reported just above.
+			if m.Rule.ID == detectors.GenericID && reported[m.Value] {
+				continue
+			}
 			f := model.Finding{
 				ID:       m.Rule.ID,
-				Title:    m.Rule.Name + " exposed in client code",
+				Title:    m.Rule.Name + " " + where,
 				Severity: m.Rule.Severity,
 				Category: "Secrets",
-				Detail:   "This value ships to every visitor's browser and can be copied by anyone.",
+				Detail:   detail,
 				Evidence: m.Value,
 				Secret:   true,
 				Location: a.URL,
+				Line:     line(m.Offset),
 				Fix:      m.Rule.Fix,
 			}
 			if added := c.add(f); added != nil && c.validate {
 				c.raw = append(c.raw, secretRecord{index: len(c.rep.Findings) - 1, value: m.Value})
 			}
 		}
-		cfg = cfg.Merge(extractor.Extract(a.Body))
-
 		if a.Kind == fetcher.KindSourceMap {
 			c.add(model.Finding{
 				ID:       "source-map-exposed",
@@ -122,20 +165,6 @@ func (c *collector) analyze(assets []fetcher.Asset) extractor.Config {
 		}
 	}
 
-	for _, k := range cfg.SupabaseKeys {
-		if k.Role == extractor.RoleServiceRole || k.Role == extractor.RoleSecret {
-			c.add(model.Finding{
-				ID:       "supabase-service-key-exposed",
-				Title:    "Supabase service/secret key exposed in client code",
-				Severity: model.Critical,
-				Category: "Supabase",
-				Detail:   "This key bypasses Row Level Security. Whoever holds it has full read/write access to the whole database.",
-				Evidence: k.Value,
-				Secret:   true,
-				Fix:      "Rotate the key in Supabase → Project Settings → API now, remove it from the frontend and use it only from server-side code.",
-			})
-		}
-	}
 	return cfg
 }
 

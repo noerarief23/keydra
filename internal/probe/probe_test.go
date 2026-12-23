@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drau6/keydra/internal/extractor"
+	"github.com/noerarief23/keydra/internal/extractor"
 )
 
 func newTestProber() *Prober {

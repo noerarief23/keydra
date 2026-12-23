@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drau6/keydra/internal/detectors"
+	"github.com/noerarief23/keydra/internal/detectors"
 )
 
 // The README detector tables are generated from the catalog. This test fails

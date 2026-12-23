@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drau6/keydra/internal/buildinfo"
-	"github.com/drau6/keydra/internal/report"
+	"github.com/noerarief23/keydra/internal/buildinfo"
+	"github.com/noerarief23/keydra/internal/report"
 )
 
 // Exit codes.

@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/netutil"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/netutil"
 )
 
 // Prober issues throttled, read-only requests.

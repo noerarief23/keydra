@@ -11,17 +11,19 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drau6/keydra/internal/extractor"
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/extractor"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
-// Supabase checks whether tables referenced by the app are readable with the
-// public anon key (i.e. Row Level Security is missing or too permissive).
+// Supabase checks whether tables and storage buckets referenced by the app are
+// readable with the public anon key (i.e. Row Level Security is missing or too
+// permissive).
 func (p *Prober) Supabase(ctx context.Context, cfg extractor.Config) Result {
 	var res Result
-	key := publicKey(cfg.SupabaseKeys)
-	if key == "" || len(cfg.SupabaseURLs) == 0 {
-		return res
+	if len(cfg.SupabaseRPCs) > 0 {
+		// Calling a function can change data, so this is only a pointer.
+		res.warn(fmt.Sprintf("supabase: client code calls database functions (%s); Keydra never runs them. "+
+			"Use --repo to check their definitions.", strings.Join(capList(cfg.SupabaseRPCs, 10), ", ")))
 	}
 	for _, raw := range cfg.SupabaseURLs {
 		base, ok := p.safeURL(raw)
@@ -30,6 +32,15 @@ func (p *Prober) Supabase(ctx context.Context, cfg extractor.Config) Result {
 			continue
 		}
 		base = strings.TrimRight(base, "/")
+		key, foreign := publicKey(cfg.SupabaseKeys, base)
+		if key == "" {
+			if foreign {
+				res.warn(fmt.Sprintf("supabase %s: skipped, the only public keys found belong to another project", base))
+			}
+			continue
+		}
+		p.supabaseBuckets(ctx, base, key, cfg.SupabaseBuckets, &res)
+
 		tables := cfg.Tables
 		found, err := p.supabaseTables(ctx, base, key)
 		if err != nil {
@@ -42,9 +53,8 @@ func (p *Prober) Supabase(ctx context.Context, cfg extractor.Config) Result {
 		tables = mergeNames(tables, extra)
 		tables = capList(tables, p.MaxTargets)
 		if len(tables) == 0 {
-			res.warn(fmt.Sprintf("supabase %s: no table names discovered (none referenced in client code, and OpenAPI introspection "+
-				"returned none — the project may have no public tables, RLS/grants may hide them from introspection, or it may be disabled). "+
-				"Pass known names with --tables to probe them directly.", base))
+			res.warn(fmt.Sprintf("supabase %s: no table names found in client code, and Supabase no longer lists them for the public key. "+
+				"Pass known names with --tables to probe them.", base))
 			continue
 		}
 		for _, t := range tables {
@@ -82,17 +92,77 @@ func (p *Prober) Supabase(ctx context.Context, cfg extractor.Config) Result {
 	return res
 }
 
-// publicKey prefers a key that is meant to be public.
-func publicKey(keys []extractor.SupabaseKey) string {
+// publicKey picks the public key to use for the project at base: one issued for
+// that project, otherwise one that does not name a project (publishable and
+// local development keys). foreign reports that keys for other projects exist.
+func publicKey(keys []extractor.SupabaseKey, base string) (key string, foreign bool) {
+	ref := ""
+	if u, err := url.Parse(base); err == nil {
+		ref, _, _ = strings.Cut(u.Hostname(), ".")
+	}
 	for _, k := range keys {
-		if k.Role == extractor.RoleAnon || k.Role == extractor.RolePublishable {
-			return k.Value
+		if k.Role != extractor.RoleAnon && k.Role != extractor.RolePublishable {
+			continue
+		}
+		switch {
+		case k.Ref == "":
+			if key == "" {
+				key = k.Value
+			}
+		case k.Ref == ref:
+			return k.Value, false
+		default:
+			foreign = true
 		}
 	}
-	return ""
+	return key, foreign
+}
+
+// supabaseBuckets reports buckets whose contents the public key can list. A
+// "public" bucket only serves files by exact URL; listing needs a SELECT policy
+// on storage.objects, so a non-empty answer means one is too open.
+func (p *Prober) supabaseBuckets(ctx context.Context, base, key string, buckets []string, res *Result) {
+	for _, b := range capList(buckets, p.MaxTargets) {
+		if ctx.Err() != nil {
+			return
+		}
+		// Listing is a read, but the storage API only offers it as POST.
+		req, err := http.NewRequest(http.MethodPost, base+"/storage/v1/object/list/"+url.PathEscape(b),
+			strings.NewReader(`{"prefix":"","limit":1}`))
+		if err != nil {
+			continue
+		}
+		setSupabaseAuth(req, key)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := p.do(ctx, req)
+		if err != nil {
+			res.warn(fmt.Sprintf("supabase storage %s/%s: %v", base, b, err))
+			continue
+		}
+		// Two bytes tell an empty list from one with an entry.
+		start := string(peek(resp, 2))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || start != "[{" {
+			continue // denied, missing, empty or hidden by RLS
+		}
+		res.add(model.Finding{
+			ID:       "supabase-storage-listable",
+			Title:    fmt.Sprintf("Supabase storage bucket %q can be listed by anyone", b),
+			Severity: model.High,
+			Category: "Supabase",
+			Detail:   "Anyone with the public key can enumerate the file names in this bucket. If the bucket is public, or the same policy covers downloads, they can fetch every file too.",
+			Evidence: fmt.Sprintf("POST /storage/v1/object/list/%s → %d with at least one entry", b, resp.StatusCode),
+			Location: base,
+			Fix: "Remove the broad SELECT policy on storage.objects (public buckets do not need it to serve files), or scope it, for example:\n" +
+				fmt.Sprintf("create policy \"read own files\" on storage.objects\n"+
+					"  for select to authenticated using (bucket_id = '%s' and owner_id = (select auth.uid()::text));", b),
+		})
+	}
 }
 
 // supabaseTables lists tables from the PostgREST OpenAPI document if exposed.
+// Hosted projects have refused this to public keys since April 2026, which is
+// not an error: it returns no names.
 func (p *Prober) supabaseTables(ctx context.Context, base, key string) ([]string, error) {
 	req, err := http.NewRequest(http.MethodGet, base+"/rest/v1/", nil)
 	if err != nil {
@@ -107,6 +177,9 @@ func (p *Prober) supabaseTables(ctx context.Context, base, key string) ([]string
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, nil
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("openapi: http %d", resp.StatusCode)
 	}

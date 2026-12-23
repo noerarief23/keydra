@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drau6/keydra/internal/netutil"
+	"github.com/noerarief23/keydra/internal/netutil"
 )
 
 // Options controls crawl limits.
@@ -25,6 +26,9 @@ type Options struct {
 	MaxBytes   int64
 	UserAgent  string
 	ThirdParty bool // also fetch scripts hosted on other origins
+	// Headers (for example a session cookie) are sent to the exact origin of
+	// the target and nowhere else.
+	Headers http.Header
 	// AllowPrivate permits redirects to loopback/private addresses. It is
 	// implied when the scan target itself is local, so local development works
 	// without a flag.
@@ -69,6 +73,8 @@ type Fetcher struct {
 	// baseHost is the host of the original target. Redirects may not leave it,
 	// so a target cannot redirect the scan to an unrelated or internal host.
 	baseHost string
+	// authOrigin is the only origin that receives Options.Headers.
+	authOrigin string
 	// allowLocal permits private/local redirect targets (local development).
 	allowLocal bool
 }
@@ -98,8 +104,12 @@ func New(opts Options) *Fetcher {
 	}
 	f := &Fetcher{opts: opts}
 	f.client = &http.Client{
-		Timeout:   opts.Timeout,
-		Transport: netutil.NewTransport(func() bool { return f.allowLocal }, nil),
+		Timeout: opts.Timeout,
+		Transport: &authTransport{
+			next:    netutil.NewTransport(func() bool { return f.allowLocal }, nil),
+			headers: opts.Headers,
+			origin:  func() string { return f.authOrigin },
+		},
 	}
 	f.client.CheckRedirect = f.checkRedirect
 	return f
@@ -148,6 +158,7 @@ func (f *Fetcher) Crawl(ctx context.Context, target string) (*Result, error) {
 		return nil, fmt.Errorf("invalid url %q", target)
 	}
 	f.baseHost = netutil.CanonicalHost(u.Hostname())
+	f.authOrigin = origin(u)
 	f.allowLocal = f.opts.AllowPrivate || netutil.IsPrivateHost(u.Hostname())
 	html, finalURL, err := f.get(ctx, target)
 	if err != nil {
@@ -159,6 +170,14 @@ func (f *Fetcher) Crawl(ctx context.Context, target string) (*Result, error) {
 	}
 
 	res := &Result{}
+	if len(f.opts.Headers) > 0 {
+		switch {
+		case origin(root) != f.authOrigin:
+			res.Warnings = append(res.Warnings, fmt.Sprintf("the site redirected to %s, which did not receive your login headers; scan that address directly", finalURL))
+		case root.Path != u.Path && strings.Trim(root.Path+u.Path, "/") != "":
+			res.Warnings = append(res.Warnings, fmt.Sprintf("the site redirected to %s; if that is a login page, the session you passed is not valid", finalURL))
+		}
+	}
 	pages := []page{{url: finalURL, html: html}}
 	visited := map[string]bool{pageKey(root): true}
 
@@ -284,10 +303,11 @@ func (f *Fetcher) fetchPages(ctx context.Context, urls []string, res *Result) []
 }
 
 var (
-	linkRe     = regexp.MustCompile(`(?i)<a\s[^>]*?href\s*=\s*["']([^"'\s>]+)["']`)
-	locRe      = regexp.MustCompile(`(?i)<loc>\s*([^<\s]+)\s*</loc>`)
-	skipExt    = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".svg": true, ".webp": true, ".ico": true, ".avif": true, ".css": true, ".js": true, ".mjs": true, ".json": true, ".xml": true, ".txt": true, ".pdf": true, ".zip": true, ".gz": true, ".mp4": true, ".webm": true, ".mp3": true, ".woff": true, ".woff2": true, ".ttf": true}
-	unsafePath = regexp.MustCompile(`(?i)log-?out|sign-?out|delete|remove|destroy|unsubscribe|revoke|cancel`)
+	linkRe         = regexp.MustCompile(`(?i)<a\s[^>]*?href\s*=\s*["']([^"'\s>]+)["']`)
+	sitemapIndexRe = regexp.MustCompile(`(?i)<sitemapindex[\s>]`)
+	locRe          = regexp.MustCompile(`(?i)<loc>\s*([^<\s]+)\s*</loc>`)
+	skipExt        = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".svg": true, ".webp": true, ".ico": true, ".avif": true, ".css": true, ".js": true, ".mjs": true, ".json": true, ".xml": true, ".txt": true, ".pdf": true, ".zip": true, ".gz": true, ".mp4": true, ".webm": true, ".mp3": true, ".woff": true, ".woff2": true, ".ttf": true}
+	unsafePath     = regexp.MustCompile(`(?i)log-?out|sign-?out|delete|remove|destroy|unsubscribe|revoke|cancel`)
 )
 
 // resolvePage returns an absolute same-host page URL, or "" if raw should not
@@ -325,7 +345,11 @@ func (f *Fetcher) pageLinks(base *url.URL, html string) []string {
 	return out
 }
 
-// sitemapURLs reads /sitemap.xml (one level; nested sitemaps are ignored).
+// maxSitemaps caps how many files of a sitemap index are read.
+const maxSitemaps = 10
+
+// sitemapURLs reads /sitemap.xml. If that is a sitemap index, the sitemaps it
+// lists on the same host are read too (one level).
 func (f *Fetcher) sitemapURLs(ctx context.Context, root *url.URL) []string {
 	sm := *root
 	sm.Path, sm.RawQuery, sm.Fragment = "/sitemap.xml", "", ""
@@ -333,11 +357,44 @@ func (f *Fetcher) sitemapURLs(ctx context.Context, root *url.URL) []string {
 	if err != nil {
 		return nil
 	}
-	var out []string
-	for _, m := range locRe.FindAllStringSubmatch(body, -1) {
-		if u := f.resolvePage(root, m[1]); u != "" {
-			out = append(out, u)
+	bodies := []string{body}
+	if sitemapIndexRe.MatchString(body) {
+		bodies = nil
+		for _, loc := range sitemapLocs(body) {
+			u, err := root.Parse(loc)
+			if err != nil || !strings.EqualFold(u.Host, root.Host) || strings.HasSuffix(u.Path, ".gz") {
+				continue
+			}
+			if len(bodies) == maxSitemaps {
+				break
+			}
+			select {
+			case <-time.After(f.opts.Delay):
+			case <-ctx.Done():
+				return nil
+			}
+			child, _, err := f.get(ctx, u.String())
+			if err != nil {
+				child = "" // still counts toward the cap
+			}
+			bodies = append(bodies, child)
 		}
+	}
+	var out []string
+	for _, b := range bodies {
+		for _, loc := range sitemapLocs(b) {
+			if u := f.resolvePage(root, loc); u != "" {
+				out = append(out, u)
+			}
+		}
+	}
+	return out
+}
+
+func sitemapLocs(xml string) []string {
+	var out []string
+	for _, m := range locRe.FindAllStringSubmatch(xml, -1) {
+		out = append(out, html.UnescapeString(m[1]))
 	}
 	return out
 }

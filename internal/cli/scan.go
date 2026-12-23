@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drau6/keydra/internal/buildinfo"
-	"github.com/drau6/keydra/internal/fetcher"
-	"github.com/drau6/keydra/internal/model"
-	"github.com/drau6/keydra/internal/report"
-	"github.com/drau6/keydra/internal/scanner"
+	"github.com/noerarief23/keydra/internal/baseline"
+	"github.com/noerarief23/keydra/internal/buildinfo"
+	"github.com/noerarief23/keydra/internal/fetcher"
+	"github.com/noerarief23/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/report"
+	"github.com/noerarief23/keydra/internal/scanner"
 )
 
 func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -34,14 +35,25 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		tables     = fs.String("tables", "", "comma-separated Supabase table names to probe even if auto-discovery finds none")
 		noBanner   = fs.Bool("no-banner", false, "print a one-line title instead of the ASCII-art banner")
 		thirdParty = fs.Bool("third-party", false, "also scan scripts hosted on other origins")
-		userAgent  = fs.String("user-agent", fmt.Sprintf("keydra/%s (+https://github.com/drau6/keydra)", buildinfo.Current()), "User-Agent header")
+		userAgent  = fs.String("user-agent", fmt.Sprintf("keydra/%s (+https://github.com/noerarief23/keydra)", buildinfo.Current()), "User-Agent header")
 		failOn     = fs.String("fail-on", "high", "exit with code 1 if a finding of this severity or higher exists (info|low|medium|high|critical|never)")
 		colorMode  = fs.String("color", "auto", "colored output: auto|always|never")
 		noColor    = fs.Bool("no-color", false, "disable colored output (same as --color=never)")
+		basePath   = fs.String("baseline", "", "hide findings recorded in this file (repo mode)")
+		writeBase  = fs.String("write-baseline", "", "record all current findings in this file and exit 0 (repo mode)")
+		cookie     = fs.String("cookie", "", "Cookie header for pages behind a login, e.g. \"session=abc\"; only sent to the target's own origin (URL mode)")
+		headerFile = fs.String("header-file", "", "file with one \"Name: value\" header per line; keeps tokens out of shell history (URL mode)")
+		headers    []string
 		verbose    = fs.Bool("v", false, "show full fix snippets")
 		redact     = fs.Bool("redact", false, "mask detected credential values in text and json output")
 		allowLocal = fs.Bool("allow-private", false, "allow discovered backends on local/private addresses (local development)")
 	)
+	// Collected raw and checked later: the flag package would echo a rejected
+	// value, and these carry session tokens.
+	fs.Func("header", "extra \"Name: value\" request header, repeatable; only sent to the target's own origin (URL mode)", func(v string) error {
+		headers = append(headers, v)
+		return nil
+	})
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage:\n  keydra scan <url> [flags]\n  keydra scan --repo <dir> [flags]\n  keydra scan --list <file> [flags]\n\nFlags:")
 		fs.PrintDefaults()
@@ -80,6 +92,43 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			maxFilesSet = true
 		}
 	})
+
+	if *headerFile != "" {
+		lines, err := readLines(*headerFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "keydra: %v\n", err)
+			return ExitError
+		}
+		headers = append(headers, lines...)
+	}
+	if *cookie != "" {
+		headers = append(headers, "Cookie: "+*cookie)
+	}
+	loginHeaders, err := fetcher.ParseHeaders(headers)
+	if err != nil {
+		fmt.Fprintf(stderr, "keydra: %v\n", err)
+		return ExitError
+	}
+	if len(loginHeaders) > 0 && (*list != "" || *repoDir != "") {
+		fmt.Fprintln(stderr, "--header, --header-file and --cookie need a single URL target; they cannot be combined with --list or --repo")
+		return ExitError
+	}
+
+	var accepted baseline.Set
+	switch {
+	case *basePath == "" && *writeBase == "":
+	case *repoDir == "":
+		fmt.Fprintln(stderr, "--baseline and --write-baseline only work with --repo")
+		return ExitError
+	case *basePath != "" && *writeBase != "":
+		fmt.Fprintln(stderr, "use either --baseline or --write-baseline, not both")
+		return ExitError
+	case *basePath != "":
+		if accepted, err = baseline.Load(*basePath); err != nil {
+			fmt.Fprintf(stderr, "keydra: %v\n", err)
+			return ExitError
+		}
+	}
 
 	threshold, never := model.Critical, false
 	if *failOn == "never" {
@@ -158,6 +207,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 					Sitemap:      *sitemap,
 					UserAgent:    *userAgent,
 					ThirdParty:   *thirdParty,
+					Headers:      loginHeaders,
 					AllowPrivate: *allowLocal,
 				},
 				ExtraTables: splitTables(*tables),
@@ -171,6 +221,20 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(reports) == 0 {
 		return ExitError
+	}
+
+	// Baseline fingerprints cover the real evidence, so this must run before
+	// anything is redacted.
+	if accepted != nil {
+		accepted.Apply(reports[0])
+	}
+	if *writeBase != "" {
+		if err := baseline.Write(*writeBase, reports[0]); err != nil {
+			fmt.Fprintf(stderr, "keydra: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stderr, "keydra: recorded %d finding(s) in %s\n", len(reports[0].Findings), *writeBase)
+		never = true
 	}
 
 	// Mask credential evidence for text and JSON output. SARIF always masks
@@ -256,17 +320,9 @@ const maxListTargets = 50
 
 // parseURLList reads one URL per line; blank lines and #comments are ignored.
 func parseURLList(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+	urls, err := readLines(path)
 	if err != nil {
 		return nil, err
-	}
-	var urls []string
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		urls = append(urls, line)
 	}
 	if len(urls) == 0 {
 		return nil, fmt.Errorf("no URLs found in %s", path)
@@ -275,6 +331,23 @@ func parseURLList(path string) ([]string, error) {
 		return nil, fmt.Errorf("%s lists %d URLs; --list supports at most %d per run", path, len(urls), maxListTargets)
 	}
 	return urls, nil
+}
+
+// readLines returns the lines of a file, without blank lines and #comments.
+func readLines(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out, nil
 }
 
 func splitTables(csv string) []string {

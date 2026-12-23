@@ -3,7 +3,7 @@ package report
 import (
 	"fmt"
 
-	"github.com/drau6/keydra/internal/model"
+	"github.com/noerarief23/keydra/internal/model"
 )
 
 // Style controls ANSI coloring. With Color false every helper returns its

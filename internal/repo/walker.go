@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,7 +17,7 @@ type File struct {
 	Rel     string // slash-separated path relative to the root
 	Body    string
 	IsEnv   bool // .env, .env.local, .env.production, ... (not .env.example)
-	Ignored bool // matched by the root .gitignore
+	Ignored bool // matched by a .gitignore in the tree
 }
 
 // WalkOptions limits how much is read.
@@ -77,7 +76,7 @@ func Walk(root string, opts WalkOptions) ([]File, []string, error) {
 		return nil, nil, fmt.Errorf("%s is not a directory", root)
 	}
 
-	ig := loadIgnore(root)
+	ig := ignoreTree{}
 	var (
 		files    []File
 		warnings []string
@@ -90,6 +89,10 @@ func Walk(root string, opts WalkOptions) ([]File, []string, error) {
 			if p != root && skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
+			// Load before the directory's files are visited: ".env" sorts
+			// before ".gitignore".
+			rel, _ := filepath.Rel(root, p)
+			ig.load(p, filepath.ToSlash(rel))
 			return nil
 		}
 		if skipFiles[d.Name()] || !d.Type().IsRegular() {
@@ -125,80 +128,4 @@ func Walk(root string, opts WalkOptions) ([]File, []string, error) {
 		return nil
 	})
 	return files, warnings, err
-}
-
-// ---- minimal .gitignore support (root file only) ----
-
-type ignorePattern struct {
-	glob     string
-	negate   bool
-	dirOnly  bool
-	anchored bool
-}
-
-type ignoreSet []ignorePattern
-
-func loadIgnore(root string) ignoreSet {
-	b, err := os.ReadFile(filepath.Join(root, ".gitignore"))
-	if err != nil {
-		return nil
-	}
-	var set ignoreSet
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		p := ignorePattern{}
-		if strings.HasPrefix(line, "!") {
-			p.negate = true
-			line = line[1:]
-		}
-		if strings.HasSuffix(line, "/") {
-			p.dirOnly = true
-			line = strings.TrimSuffix(line, "/")
-		}
-		if strings.Contains(line, "/") {
-			p.anchored = true
-			line = strings.TrimPrefix(line, "/")
-		}
-		p.glob = line
-		set = append(set, p)
-	}
-	return set
-}
-
-// matches reports whether rel is ignored; the last matching pattern wins.
-func (s ignoreSet) matches(rel string) bool {
-	ignored := false
-	parts := strings.Split(rel, "/")
-	for _, p := range s {
-		if p.match(parts) {
-			ignored = !p.negate
-		}
-	}
-	return ignored
-}
-
-func (p ignorePattern) match(parts []string) bool {
-	if p.anchored {
-		for i := 1; i <= len(parts); i++ {
-			if p.dirOnly && i == len(parts) {
-				break
-			}
-			if ok, _ := path.Match(p.glob, strings.Join(parts[:i], "/")); ok {
-				return true
-			}
-		}
-		return false
-	}
-	for i, part := range parts {
-		if p.dirOnly && i == len(parts)-1 {
-			break // a directory-only pattern cannot match the file itself
-		}
-		if ok, _ := path.Match(p.glob, part); ok {
-			return true
-		}
-	}
-	return false
 }

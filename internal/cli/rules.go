@@ -6,7 +6,7 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"github.com/drau6/keydra/internal/detectors"
+	"github.com/noerarief23/keydra/internal/detectors"
 )
 
 func runRules(args []string, stdout, stderr io.Writer) int {
