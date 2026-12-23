@@ -291,6 +291,9 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 | `anthropic-key` | critical | Anthropic API key | URL + repo |
 | `groq-key` | high | Groq API key | URL + repo |
 | `perplexity-key` | high | Perplexity API key | URL + repo |
+| `openrouter-key` | critical | OpenRouter API key | URL + repo |
+| `xai-key` | critical | xAI API key | URL + repo |
+| `replicate-token` | high | Replicate API token | URL + repo |
 | `huggingface-token` | medium | Hugging Face token | URL + repo |
 
 **Secrets · Cloud & source control**
@@ -304,6 +307,9 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 | `digitalocean-token` | high | DigitalOcean API token | URL + repo |
 | `aws-access-key` | high | AWS access key ID | URL + repo |
 | `aws-secret-access-key` | critical | AWS secret access key | URL + repo |
+| `cloudflare-user-token` | critical | Cloudflare user API token | URL + repo |
+| `cloudflare-account-credential` | critical | Cloudflare global key, account token or Access secret | URL + repo |
+| `vercel-token` | critical | Vercel access token or API key | URL + repo |
 | `google-api-key` | low | Google API key | URL + repo |
 
 **Secrets · Messaging & email**
@@ -326,6 +332,7 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 | `upstash-redis-url` | critical | Upstash Redis connection URL | URL + repo |
 | `upstash-rest-token` | high | Upstash REST token | URL + repo |
 | `turso-auth-token` | critical | Turso database auth token | URL + repo |
+| `planetscale-credential` | critical | PlanetScale password or token | URL + repo |
 | `database-url-with-password` | critical | Database connection string with password | URL + repo |
 
 **Secrets · Auth**
@@ -343,6 +350,7 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 | `appwrite-api-key` | critical | Appwrite server API key | URL + repo |
 | `appwrite-set-key` | high | Appwrite server key hardcoded via setKey() | URL + repo |
 | `convex-deploy-key` | critical | Convex deploy key | URL + repo |
+| `supabase-access-token` | critical | Supabase account access token | URL + repo |
 | `shopify-token` | high | Shopify access token | URL + repo |
 | `notion-token` | high | Notion integration token | URL + repo |
 
@@ -350,6 +358,7 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 
 | ID | Severity | Detects | Where |
 |---|---|---|---|
+| `webhook-signing-secret` | high | Webhook signing secret (Stripe, Svix, …) | URL + repo |
 | `private-key` | critical | Private key block | URL + repo |
 | `high-entropy-string` | low | Possible unnamed secret (high-entropy string) | URL + repo |
 

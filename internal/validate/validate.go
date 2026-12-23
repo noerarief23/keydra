@@ -59,6 +59,9 @@ var providers = map[string]Provider{
 	"github-token":          {Endpoint: "https://api.github.com/user", Bearer: true},
 	"github-pat":            {Endpoint: "https://api.github.com/user", Bearer: true},
 	"gitlab-token":          {Endpoint: "https://gitlab.com/api/v4/user", Bearer: true},
+	"openrouter-key":        {Endpoint: "https://openrouter.ai/api/v1/key", Bearer: true},
+	"replicate-token":       {Endpoint: "https://api.replicate.com/v1/account", Bearer: true},
+	"supabase-access-token": {Endpoint: "https://api.supabase.com/v1/projects", Bearer: true, Invalid: []int{401}}, // 403 = scoped but valid
 	"huggingface-token":     {Endpoint: "https://huggingface.co/api/whoami-v2", Bearer: true},
 	"sendgrid-key":          {Endpoint: "https://api.sendgrid.com/v3/scopes", Bearer: true},
 	"resend-key":            {Endpoint: "https://api.resend.com/domains", Bearer: true},

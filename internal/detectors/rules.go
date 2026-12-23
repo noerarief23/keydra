@@ -121,6 +121,11 @@ func quotedValue(match string) string {
 	return match[i+1 : j]
 }
 
+// random validates rules whose whole match is the secret.
+func random(minDistinct int) func(string) bool {
+	return func(match string) bool { return looksRandom(match, minDistinct) }
+}
+
 // randomQuoted validates name-anchored rules whose secret is a quoted value.
 func randomQuoted(minDistinct int) func(string) bool {
 	return func(match string) bool { return looksRandom(quotedValue(match), minDistinct) }
@@ -201,6 +206,9 @@ var rules = []Rule{
 	r("anthropic-key", "Anthropic API key", gAI, model.Critical, `\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_\-]{80,}`, rotate),
 	r("groq-key", "Groq API key", gAI, model.High, `\bgsk_[A-Za-z0-9]{20,}\b`, rotate),
 	r("perplexity-key", "Perplexity API key", gAI, model.High, `\bpplx-[A-Za-z0-9]{30,}\b`, rotate),
+	r("openrouter-key", "OpenRouter API key", gAI, model.Critical, `\bsk-or-v1-[0-9a-f]{64}\b`, rotate),
+	r("xai-key", "xAI API key", gAI, model.Critical, `\bxai-[0-9A-Za-z_]{80}\b`, rotate),
+	r("replicate-token", "Replicate API token", gAI, model.High, `\br8_[0-9A-Za-z_\-]{37}\b`, rotate).validated(random(12)),
 	r("huggingface-token", "Hugging Face token", gAI, model.Medium, `\bhf_[A-Za-z0-9]{34,}\b`,
 		"Revoke this token at huggingface.co → Settings → Access Tokens. Anyone holding it can read your private models and datasets (and write, if it has write scope)."),
 
@@ -214,6 +222,11 @@ var rules = []Rule{
 	r("aws-access-key", "AWS access key ID", gCloud, model.High, `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`, rotate),
 	r("aws-secret-access-key", "AWS secret access key", gCloud, model.Critical,
 		`(?i)aws[_a-z\-]*secret[_a-z\-]*\s*[:=]\s*["']?[A-Za-z0-9/+=]{40}\b`, rotate).validated(awsSecretKey),
+	// Prefix, 40 characters and an 8-digit checksum.
+	r("cloudflare-user-token", "Cloudflare user API token", gCloud, model.Critical, `\bcfut_[A-Za-z0-9]{40}[a-f0-9]{8}\b`, rotate),
+	r("cloudflare-account-credential", "Cloudflare global key, account token or Access secret", gCloud, model.Critical,
+		`\bcf(?:k|at|ast)_[A-Za-z0-9]{40}[a-f0-9]{8}\b`, rotate),
+	r("vercel-token", "Vercel access token or API key", gCloud, model.Critical, `\bvc[picark]_[A-Za-z0-9]{20,}\b`, rotate).validated(random(12)),
 	r("google-api-key", "Google API key", gCloud, model.Low, `\bAIza[0-9A-Za-z_\-]{35}\b`,
 		"Firebase web keys are meant to be public, but the same key shape also works for billable APIs (e.g. Gemini). Restrict it by HTTP referrer and by API in Google Cloud Console."),
 
@@ -235,6 +248,7 @@ var rules = []Rule{
 	r("upstash-rest-token", "Upstash REST token", gDB, model.High, `(?i)upstash[_a-z\-]*token["']?\s*[:=]\s*["'][A-Za-z0-9=_\-]{30,}["']`, rotate).validated(randomQuoted(12)),
 	r("turso-auth-token", "Turso database auth token", gDB, model.Critical,
 		`(?s)libsql://[a-z0-9\-.]+\.turso\.io.{0,300}?auth[Tt]oken["']?\s*[:=]\s*["']eyJ[A-Za-z0-9_\-.]{30,}["']|TURSO_AUTH_TOKEN["']?\s*[:=]\s*["']?eyJ[A-Za-z0-9_\-.]{30,}`, rotate),
+	r("planetscale-credential", "PlanetScale password or token", gDB, model.Critical, `\bpscale_(?:pw|tkn|oauth)_[A-Za-z0-9_=.\-]{32,64}`, rotateDB).validated(random(12)),
 	r("database-url-with-password", "Database connection string with password", gDB, model.Critical,
 		`\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://[^\s:@/"'<>]+:[^\s@/"'<>]{3,}@[A-Za-z0-9.\-]+`, rotateDB).validated(realDBURL),
 
@@ -248,11 +262,15 @@ var rules = []Rule{
 	r("appwrite-api-key", "Appwrite server API key", gBackend, model.Critical, `\bstandard_[a-f0-9]{128}\b`, rotate),
 	r("appwrite-set-key", "Appwrite server key hardcoded via setKey()", gBackend, model.High, `\.setKey\(\s*["'][^"']{20,}["']\s*\)`, rotate).validated(randomQuoted(10)),
 	r("convex-deploy-key", "Convex deploy key", gBackend, model.Critical, `\b(?:prod|dev|preview):[a-z0-9\-]+\|[A-Za-z0-9+/=_\-]{40,}`, rotate),
+	r("supabase-access-token", "Supabase account access token", gBackend, model.Critical, `\bsbp_(?:oauth_|v0_)?[a-f0-9]{40}\b`,
+		"Revoke this token at supabase.com → Account → Access Tokens. It manages every project its owner can reach, not just this app."),
 	r("shopify-token", "Shopify access token", gBackend, model.High, `\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b`,
 		"Rotate this token in the Shopify admin (Apps → app credentials or custom app). Anyone holding it can read and modify store data through the Admin API."),
-	r("notion-token", "Notion integration token", gBackend, model.High, `\bsecret_[A-Za-z0-9]{43}\b`, rotate),
+	r("notion-token", "Notion integration token", gBackend, model.High, `\b(?:secret_[A-Za-z0-9]{43}|ntn_[0-9]{11}[A-Za-z0-9]{35})\b`, rotate),
 
 	// Other
+	r("webhook-signing-secret", "Webhook signing secret (Stripe, Svix, …)", gOther, model.High, `\bwhsec_[A-Za-z0-9+/]{24,}`,
+		"Roll the signing secret in the provider's webhook settings and keep it on the server. Anyone holding it can send your endpoint forged events, such as a payment that never happened.").validated(random(12)),
 	r("private-key", "Private key block", gOther, model.Critical, `-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----`, rotate),
 	genericRule,
 }
