@@ -12,7 +12,8 @@ import (
 func TestIgnoreMatching(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".env*\n!.env.example\nnode_modules/\n/dist\n# comment\n"), 0o644)
-	ig := loadIgnore(dir)
+	ig := ignoreTree{}
+	ig.load(dir, ".")
 
 	cases := map[string]bool{
 		".env":                 true,
@@ -155,5 +156,92 @@ func TestPublicEnvFlagsRealUse(t *testing.T) {
 	got := publicEnvVars(files)
 	if len(got) != 1 || got[0].Evidence != key || got[0].Location != ".env" {
 		t.Fatalf("findings = %+v", got)
+	}
+}
+
+func TestNestedGitignore(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, ".gitignore", "*.local\nlogs/**\ndocs/**/secret.txt\n/build/\nfile[0-9].txt\n")
+	write(t, root, "apps/web/.gitignore", ".env\n!keep.local\n/only-here.txt\n")
+	write(t, root, "build/.gitignore", "!out.js\n")
+	want := map[string]bool{
+		"apps/web/.env":              true, // only the nested file covers it
+		"apps/web/src/.env":          true,
+		"apps/api/.env":              false,
+		"x.local":                    true,
+		"apps/web/keep.local":        false, // re-included by the deeper file
+		"apps/web/only-here.txt":     true,
+		"apps/web/src/only-here.txt": false,
+		"logs/a/b.txt":               true,
+		"docs/secret.txt":            true,
+		"docs/a/b/secret.txt":        true,
+		"build/out.js":               true, // parent directory is excluded
+		"file1.txt":                  true,
+		"filex.txt":                  false,
+	}
+	for rel := range want {
+		write(t, root, rel, "x\n")
+	}
+	files, _, err := Walk(root, WalkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, f := range files {
+		if w, ok := want[f.Rel]; ok {
+			seen++
+			if f.Ignored != w {
+				t.Errorf("%s: ignored = %v, want %v", f.Rel, f.Ignored, w)
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("saw %d of %d files", seen, len(want))
+	}
+}
+
+func TestFindingsCarryLineNumbers(t *testing.T) {
+	files := []File{
+		{Rel: ".env", IsEnv: true, Body: "# VITE_ADMIN_PASSWORD goes here\nA=1\nVITE_ADMIN_PASSWORD=s3cr3t-value\n"},
+		{Rel: "supabase/migrations/1.sql", Body: "/* two\nlines */ -- note\ncreate table public.orders (id int);\n\n" +
+			"alter table public.old disable row level security;\n\n\n  create policy \"p1\" on public.old\n  for select using (true);\n"},
+		{Rel: "firestore.rules", Body: "// allow write: if true;\n/* allow read;\n*/\nmatch /a/{b} {\n  allow read, write;\n  allow get: if true;\n}\n"},
+		{Rel: "database.rules.json", Body: "{\n \"rules\": {\n  \".read\": true\n}}"},
+		{Rel: "convex/a.ts", Body: "import x\n\nexport const list = query({})\n"},
+	}
+	want := map[string]int{
+		"env-file-not-ignored .env":                       0,
+		"secret-in-public-env .env":                       3,
+		"supabase-rls-missing supabase/migrations/1.sql":  3,
+		"supabase-rls-disabled supabase/migrations/1.sql": 5,
+		"supabase-policy-open supabase/migrations/1.sql":  8,
+		"firebase-rules-open firestore.rules read, write": 5,
+		"firebase-rules-open firestore.rules get":         6,
+		"firebase-rules-open database.rules.json":         3,
+		"convex-public-functions-no-auth convex/a.ts":     3,
+	}
+	got := Check(files)
+	if len(got) != len(want) {
+		t.Errorf("got %d findings, want %d: %+v", len(got), len(want), got)
+	}
+	for _, f := range got {
+		key := f.ID + " " + f.Location
+		if f.Location == "firestore.rules" {
+			key += " " + f.Title[strings.Index(f.Title, "(")+1:len(f.Title)-1]
+		}
+		if line, ok := want[key]; !ok || f.Line != line {
+			t.Errorf("%s: line %d, want %d (known: %v)", key, f.Line, line, ok)
+		}
+	}
+}
+
+func TestRulesCommentsRespectStrings(t *testing.T) {
+	in := `allow write: if x.matches('image/*') && y == "http://a"; // allow read;` + "\n" + `allow get; /* c */`
+	got := blankRulesComments(in)
+	if len(got) != len(in) || !strings.Contains(got, `'image/*') && y == "http://a";`) || !strings.Contains(got, "allow get;") {
+		t.Errorf("code was altered: %q", got)
+	}
+	if strings.Contains(got, "allow read") || strings.Contains(got, "/* c") {
+		t.Errorf("comment survived: %q", got)
 	}
 }

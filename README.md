@@ -131,21 +131,16 @@ severity — red critical, orange high, blue low):
   repo  my-app
   3 files scanned · 1ms
 
-  1  [Supabase] Supabase service/secret key exposed in client code
+  1  [Supabase] Supabase service/secret key found in source code
      │ This key bypasses Row Level Security. Whoever holds it has full read/write access to the whole database.
      │ evidence eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWowMTIzNDU2Nzg5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0OTgxODI0OSwiZXhwIjoyMDY1Mzk0MjQ5fQ.AAAAAAAAbbbbbbbbCCCCCCCCddddddddEEEEEEEE
+     │ where    lib/api.js:1
      │ fix      Rotate the key in Supabase → Project Settings → API now, remove it from the frontend and use it only from server-side code.
 
   2  [Repository] .env is not covered by .gitignore
      │ Environment files normally hold server secrets. If this file is committed, every secret in it is in your git history.
      │ where    .env
      │ fix      Add ".env*" and "!.env.example" to .gitignore. If it was already committed: `git rm --cached .env`, then rotate every key inside and purge history.
-
-  3  [Secrets] Possible unnamed secret (high-entropy string) exposed in client code
-     │ This value ships to every visitor's browser and can be copied by anyone.
-     │ evidence eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWowMTIzNDU2Nzg5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0OTgxODI0OSwiZXhwIjoyMDY1Mzk0MjQ5fQ.AAAAAAAAbbbbbbbbCCCCCCCCddddddddEEEEEEEE
-     │ where    lib/api.js
-     │ fix      Keydra found a long, random-looking string that matches no known key format. Check whether it is a credential: if so, rotate it and move it server-side. Build artifacts such as hashes or encoded assets can be ignored.
 
   note: Supabase configuration found in source; run `keydra scan <deployed-url>` to test the live backend
 ```

@@ -37,7 +37,14 @@ func Terminal(w io.Writer, r *model.Report, st Style, verbose bool) {
 	fmt.Fprintln(w)
 
 	if len(r.Findings) == 0 {
-		fmt.Fprintln(w, "  "+st.green("✔ No issues found. Nothing exposed that we could see from the outside."))
+		msg := "✔ No issues found. Nothing exposed that we could see from the outside."
+		switch {
+		case r.Suppressed > 0:
+			msg = "✔ No new issues found."
+		case r.Mode == "repo":
+			msg = "✔ No issues found in the scanned source."
+		}
+		fmt.Fprintln(w, "  "+st.green(msg))
 		fmt.Fprintln(w)
 	}
 
@@ -52,7 +59,11 @@ func Terminal(w io.Writer, r *model.Report, st Style, verbose bool) {
 			fmt.Fprintf(w, "%s%s%s\n", gutter, label(st, "verified"), st.verified(f.Verified))
 		}
 		if f.Location != "" {
-			fmt.Fprintf(w, "%s%s%s\n", gutter, label(st, "where"), st.cyanLink(f.Location))
+			where := f.Location
+			if f.Line > 0 {
+				where = fmt.Sprintf("%s:%d", where, f.Line)
+			}
+			fmt.Fprintf(w, "%s%s%s\n", gutter, label(st, "where"), st.cyanLink(where))
 		}
 		if f.Fix != "" {
 			fix := f.Fix

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noerarief23/keydra/internal/baseline"
 	"github.com/noerarief23/keydra/internal/buildinfo"
 	"github.com/noerarief23/keydra/internal/fetcher"
 	"github.com/noerarief23/keydra/internal/model"
@@ -38,6 +39,8 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		failOn     = fs.String("fail-on", "high", "exit with code 1 if a finding of this severity or higher exists (info|low|medium|high|critical|never)")
 		colorMode  = fs.String("color", "auto", "colored output: auto|always|never")
 		noColor    = fs.Bool("no-color", false, "disable colored output (same as --color=never)")
+		basePath   = fs.String("baseline", "", "hide findings recorded in this file (repo mode)")
+		writeBase  = fs.String("write-baseline", "", "record all current findings in this file and exit 0 (repo mode)")
 		verbose    = fs.Bool("v", false, "show full fix snippets")
 		redact     = fs.Bool("redact", false, "mask detected credential values in text and json output")
 		allowLocal = fs.Bool("allow-private", false, "allow discovered backends on local/private addresses (local development)")
@@ -80,6 +83,22 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			maxFilesSet = true
 		}
 	})
+
+	var accepted baseline.Set
+	switch {
+	case *basePath == "" && *writeBase == "":
+	case *repoDir == "":
+		fmt.Fprintln(stderr, "--baseline and --write-baseline only work with --repo")
+		return ExitError
+	case *basePath != "" && *writeBase != "":
+		fmt.Fprintln(stderr, "use either --baseline or --write-baseline, not both")
+		return ExitError
+	case *basePath != "":
+		if accepted, err = baseline.Load(*basePath); err != nil {
+			fmt.Fprintf(stderr, "keydra: %v\n", err)
+			return ExitError
+		}
+	}
 
 	threshold, never := model.Critical, false
 	if *failOn == "never" {
@@ -171,6 +190,20 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(reports) == 0 {
 		return ExitError
+	}
+
+	// Baseline fingerprints cover the real evidence, so this must run before
+	// anything is redacted.
+	if accepted != nil {
+		accepted.Apply(reports[0])
+	}
+	if *writeBase != "" {
+		if err := baseline.Write(*writeBase, reports[0]); err != nil {
+			fmt.Fprintf(stderr, "keydra: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stderr, "keydra: recorded %d finding(s) in %s\n", len(reports[0].Findings), *writeBase)
+		never = true
 	}
 
 	// Mask credential evidence for text and JSON output. SARIF always masks

@@ -13,7 +13,7 @@ func TestSARIF(t *testing.T) {
 	rep := sample()
 	rep.Mode = "repo"
 	rep.Findings = append(rep.Findings, model.Finding{
-		ID: "a", Title: "Another open table", Severity: model.High, Category: "Supabase", Detail: "d3", Location: "supabase/m.sql",
+		ID: "a", Title: "Another open table", Severity: model.High, Category: "Supabase", Detail: "d3", Location: "supabase/m.sql", Line: 7,
 	})
 
 	var buf bytes.Buffer
@@ -73,7 +73,11 @@ func TestSARIF(t *testing.T) {
 	levels := map[string]string{}
 	for _, res := range run.Results {
 		levels[res.RuleID+res.Locations[0].Physical.Artifact.URI] = res.Level
-		if res.Locations[0].Physical.Region.StartLine != 1 || res.Fingerprints["keydra/v1"] == "" {
+		wantLine := 1 // findings without a line are anchored to the first
+		if res.Locations[0].Physical.Artifact.URI == "supabase/m.sql" {
+			wantLine = 7
+		}
+		if res.Locations[0].Physical.Region.StartLine != wantLine || res.Fingerprints["keydra/v1"] == "" {
 			t.Errorf("missing region or fingerprint: %+v", res)
 		}
 	}

@@ -27,8 +27,9 @@ type Rule struct {
 
 // Match is one occurrence of a rule in some text.
 type Match struct {
-	Rule  Rule
-	Value string
+	Rule   Rule
+	Value  string
+	Offset int // byte offset of the first occurrence in the scanned text
 }
 
 const rotate = "Revoke and rotate this key now, then move the call to a server-side function or API route and read the key from an environment variable."
@@ -297,10 +298,13 @@ var encodedPrefixes = []string{
 	"data:",
 }
 
+// GenericID is the rule ID of the high-entropy heuristic.
+const GenericID = "high-entropy-string"
+
 // genericRule backs the "possible unnamed secret" findings. It has no regex
 // pattern; Scan runs the entropy heuristic separately.
 var genericRule = Rule{
-	ID:       "high-entropy-string",
+	ID:       GenericID,
 	Name:     "Possible unnamed secret (high-entropy string)",
 	Group:    gOther,
 	Severity: model.Low,
@@ -398,11 +402,15 @@ func entropyCandidate(v string) bool {
 // specific rule already covers, capped at entropyMaxFinds to keep bundles
 // full of build artifacts from flooding the report.
 func genericMatches(body string, known []string, seen map[string]bool) []Match {
-	var cands []string
+	type cand struct {
+		value  string
+		offset int
+	}
+	var cands []cand
 	uniq := map[string]bool{}
 	for _, rx := range []*regexp.Regexp{literalRe, envRe} {
-		for _, m := range rx.FindAllStringSubmatch(body, -1) {
-			v := m[1]
+		for _, m := range rx.FindAllStringSubmatchIndex(body, -1) {
+			v := body[m[2]:m[3]]
 			if uniq[v] || !entropyCandidate(v) {
 				continue
 			}
@@ -417,23 +425,23 @@ func genericMatches(body string, known []string, seen map[string]bool) []Match {
 			if skip {
 				continue
 			}
-			cands = append(cands, v)
+			cands = append(cands, cand{v, m[2]})
 		}
 	}
 	// Highest entropy first, stable so equal-entropy candidates keep scan
 	// order and output stays deterministic.
-	sort.SliceStable(cands, func(i, j int) bool { return entropy(cands[i]) > entropy(cands[j]) })
+	sort.SliceStable(cands, func(i, j int) bool { return entropy(cands[i].value) > entropy(cands[j].value) })
 	var out []Match
-	for _, v := range cands {
+	for _, c := range cands {
 		if len(out) == entropyMaxFinds {
 			break
 		}
-		key := genericRule.ID + "\x00" + v
+		key := genericRule.ID + "\x00" + c.value
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		out = append(out, Match{Rule: genericRule, Value: v})
+		out = append(out, Match{Rule: genericRule, Value: c.value, Offset: c.offset})
 	}
 	return out
 }
@@ -448,7 +456,8 @@ func Scan(body string) []Match {
 		if rule.Pattern == nil {
 			continue // the generic high-entropy rule runs separately below
 		}
-		for _, v := range rule.Pattern.FindAllString(body, -1) {
+		for _, loc := range rule.Pattern.FindAllStringIndex(body, -1) {
+			v := body[loc[0]:loc[1]]
 			if rule.Validate != nil && !rule.Validate(v) {
 				continue
 			}
@@ -458,7 +467,7 @@ func Scan(body string) []Match {
 			}
 			seen[key] = true
 			known = append(known, v)
-			out = append(out, Match{Rule: rule, Value: v})
+			out = append(out, Match{Rule: rule, Value: v, Offset: loc[0]})
 		}
 	}
 	out = append(out, genericMatches(body, known, seen)...)

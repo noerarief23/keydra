@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,5 +37,26 @@ func TestRunRepo(t *testing.T) {
 	}
 	if len(locs) != 1 || locs[0] != "src/pay.js" {
 		t.Fatalf("stripe key should only be reported in src/pay.js, got %v", locs)
+	}
+}
+
+func TestRepoSupabaseKeyReportedOnceWithLocation(t *testing.T) {
+	enc := base64.RawURLEncoding.EncodeToString
+	svc := enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
+		enc([]byte(`{"iss":"supabase","ref":"abcdefghijklmnopqrst","role":"service_role"}`)) + "." + strings.Repeat("aB3", 14)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "admin.ts"), []byte("import x\n\nconst k = '"+svc+"';\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := RunRepo(context.Background(), root, RepoOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Findings) != 1 {
+		t.Fatalf("want one finding, got %+v", rep.Findings)
+	}
+	f := rep.Findings[0]
+	if f.ID != "supabase-service-key-exposed" || f.Location != "admin.ts" || f.Line != 3 || strings.Contains(f.Title, "client") {
+		t.Errorf("finding = %+v", f)
 	}
 }

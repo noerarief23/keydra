@@ -1,8 +1,6 @@
 package report
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"sort"
@@ -12,8 +10,8 @@ import (
 )
 
 // SARIF 2.1.0 output, suitable for GitHub code scanning
-// (github/codeql-action/upload-sarif). Findings carry file-level locations
-// only: Keydra does not track line numbers, so every region starts at line 1.
+// (github/codeql-action/upload-sarif). SARIF regions need a start line, so
+// findings without one (URL mode, whole-file checks) are anchored to line 1.
 
 type sarifLog struct {
 	Schema  string     `json:"$schema"`
@@ -164,23 +162,15 @@ func buildSarifRun(r *model.Report, names map[string]string, version string) sar
 			maxSev[f.ID] = f.Severity
 		}
 
-		uri := f.Location
-		if uri == "" {
-			uri = r.Target
-			if r.Mode == "repo" {
-				uri = "."
-			}
-		}
-		sum := sha256.Sum256([]byte(f.ID + "|" + uri + "|" + f.Title + "|" + f.Evidence))
 		res := sarifResult{
 			RuleID:  f.ID,
 			Level:   sarifLevel(f.Severity),
 			Message: sarifText{Text: f.Title + ". " + f.Detail},
 			Locations: []sarifLocation{{Physical: sarifPhysical{
-				Artifact: sarifArtifact{URI: uri},
-				Region:   sarifRegion{StartLine: 1},
+				Artifact: sarifArtifact{URI: r.URI(f)},
+				Region:   sarifRegion{StartLine: max(f.Line, 1)},
 			}}},
-			Fingerprints: map[string]string{"keydra/v1": hex.EncodeToString(sum[:16])},
+			Fingerprints: map[string]string{"keydra/v1": r.Fingerprint(f)},
 		}
 		if ev := redactedEvidence(f); ev != "" {
 			res.Properties = map[string]string{"evidence": ev}

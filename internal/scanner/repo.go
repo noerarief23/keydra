@@ -30,6 +30,10 @@ func RunRepo(ctx context.Context, dir string, opts RepoOptions) (*model.Report, 
 		return nil, fmt.Errorf("reading %s: %w", dir, err)
 	}
 
+	if n := repo.SkipMarkedLines(files); n > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d line(s) marked %s were skipped", n, repo.IgnoreMarker))
+	}
+
 	rep := &model.Report{
 		Mode:         "repo",
 		Target:       abs,
