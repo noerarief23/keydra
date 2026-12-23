@@ -18,12 +18,12 @@ const Art = `                       █▄
  ██ ▄█▀ ▄█▀█▄ ██ ██ ▄████ ████▄▄▀▀█▄
  ████   ██▄█▀ ██▄██ ██ ██ ██   ▄█▀██
 ▄██ ▀█▄▄▀█▄▄▄▄▄▀██▀▄█▀███▄█▀  ▄▀█▄██
-                ██                    v1.1.0
+                ██                    v1.2.0
               ▀▀▀                   
 			  `
 
 // artVersion is the placeholder visible in Art.
-const artVersion = "v1.1.0"
+const artVersion = "v1.2.0"
 
 // BrandColor is Keydra's single accent color (256-color palette): a blue
 // that reads as "leak/water" without colliding with the severity palette.

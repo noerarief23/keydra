@@ -18,7 +18,7 @@ $ keydra scan https://my-app.example.com
    ██ ▄█▀ ▄█▀█▄ ██ ██ ▄████ ████▄▄▀▀█▄
    ████   ██▄█▀ ██▄██ ██ ██ ██   ▄█▀██
   ▄██ ▀█▄▄▀█▄▄▄▄▄▀██▀▄█▀███▄█▀  ▄▀█▄██
-                  ██                    v1.1.0
+                  ██                    v1.2.0
                 ▀▀▀
 
 keydra — find what your vibe-coded app is leaking.
@@ -107,7 +107,12 @@ keydra <url>                       # shortcut for scan
   --depth N         page levels to crawl in URL mode: 1 = only the given page (default),
                     2 = also its internal links, up to 5
   --max-pages N     maximum HTML pages to fetch in URL mode (default 20, max 200)
-  --sitemap         also scan pages listed in /sitemap.xml
+  --sitemap         also scan pages listed in /sitemap.xml (sitemap indexes included)
+  --cookie <c>      Cookie header for pages behind a login, e.g. "session=abc"
+  --header <h>      extra "Name: value" request header, repeatable
+  --header-file <f> read such headers from a file, one per line
+  --baseline <f>    repo mode: hide findings recorded in this file
+  --write-baseline <f>  repo mode: record all current findings in this file, exit 0
   --max-files N     max files to read: JS downloads in URL mode, source files in
                     repo mode (default 40 in URL mode; repo 5000 unless set)
   --third-party     also scan scripts hosted on other origins
@@ -126,7 +131,7 @@ interactive terminal the banner is ASCII art and the `│` gutter is colored by
 severity — red critical, orange high, blue low):
 
 ```
-  KEYDRA  v1.1.0
+  KEYDRA  v1.2.0
 
   repo  my-app
   3 files scanned · 1ms
@@ -171,6 +176,29 @@ keydra scan https://my-app.example.com --sitemap
   bundles, which Keydra already reads. If `--depth` finds no links you get a
   note, and `--sitemap` is the next thing to try. Server-rendered sites (Next.js
   SSR, Astro, Rails, PHP) benefit the most.
+
+## Scanning pages behind a login
+
+Log in with your browser, copy the session cookie (or token), and pass it along:
+
+```
+keydra scan https://my-app.example.com/dashboard --cookie "session=…"
+keydra scan https://my-app.example.com/dashboard --header-file headers.txt
+```
+
+```
+# headers.txt: keeps the token out of your shell history
+Authorization: Bearer …
+```
+
+* These headers go only to the exact origin you scan (same scheme, host and
+  port). Other hosts, third-party scripts, backend probes, `--validate` and
+  redirects to another origin, including `www.`, never receive them.
+* Keydra never prints the values. It warns when the site redirects you away,
+  which usually means the session has expired.
+* Use a test account. Keydra only sends `GET` and skips links that look like
+  actions, but with `--depth` it does follow links as that user.
+* They need a single URL, so they cannot be combined with `--list`.
 
 ## Bulk testing a list of URLs
 
@@ -224,13 +252,33 @@ Static checks on your source tree, no network at all:
 * `.env` files not covered by `.gitignore` (ignored `.env` files are skipped, not flagged)
 * secrets behind browser-exposed prefixes (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `EXPO_PUBLIC_`, `NUXT_PUBLIC_`)
 * Supabase SQL migrations: tables created without RLS, RLS explicitly disabled, `using (true)` policies open to anon/public
-* Firebase rules: `if true`, `.read/.write: true`, time-limited test-mode rules
+* Supabase `security definer` functions that skip RLS, were never revoked from the public and do not check the caller
+* Firebase rules: `if true`, `allow read;` with no condition, `.read/.write: true`, time-limited test-mode rules
 * Convex functions that never check the caller's identity (heuristic)
 * every secret detector from URL mode, run over all source and build output
 
-Limits: only the root `.gitignore` is read, SQL is parsed with regexes (ORM-only
+Findings point at `file:line`. `.gitignore` files in subfolders count too.
+
+Limits: `.gitignore` files above the scanned folder are not read, SQL is parsed with regexes (ORM-only
 schemas such as Prisma/Drizzle are not understood), and the Convex check is a
 heuristic. Treat findings as leads to verify.
+
+### Accepting known findings
+
+To introduce Keydra in an existing project, record what is there today and only
+fail on what is new:
+
+```
+keydra scan --repo . --write-baseline keydra-baseline.json   # commit this file
+keydra scan --repo . --baseline keydra-baseline.json         # in CI
+```
+
+The file holds hashes, check IDs and paths, not the secrets. Findings stay
+hidden when they move within a file, and come back when the file is renamed or
+the value changes. The report always says how many were hidden.
+
+For a single line, such as a fake key in a test, add `keydra:ignore` in a comment
+on that line. Everything on it is skipped.
 
 ## CI and GitHub code scanning
 
@@ -257,8 +305,8 @@ jobs:
         with: { sarif_file: keydra.sarif }
 ```
 
-SARIF is most useful with `--repo`, where findings point at real files. Keydra
-does not track line numbers yet, so every alert is anchored to line 1 of its file.
+SARIF is most useful with `--repo`, where alerts point at the file and line.
+Findings from a deployed URL have no line and are anchored to line 1.
 To fail a pipeline on a deployed staging app instead:
 
 ```
@@ -424,9 +472,11 @@ this list drifts from the real checks. `keydra rules` prints the same list.
 ## Safety and ethics
 
 * **Only scan apps you own or have written permission to test.**
-* Checks are passive and read-only: plain `GET` requests (plus a `POST` to
-  Convex's query-only endpoint), throttled and capped per backend. Nothing is
-  written, deleted or modified.
+* Checks are passive and read-only: plain `GET` requests, plus `POST` to two
+  endpoints that only read (Convex queries and Supabase storage listing),
+  throttled and capped per backend. Nothing is written, deleted or modified.
+* Database functions (`supabase.rpc(…)`) are never called, because running one
+  can change data. Use `--repo` to check their definitions.
 * `--validate` is opt-in and off by default. When enabled, each detected secret
   is sent once to its own provider's read-only endpoint (for example
   `api.github.com/user`) to confirm whether the credential is still active,
@@ -457,6 +507,7 @@ internal/extractor/  pulls backend config (Supabase, Firebase, Appwrite, PocketB
 internal/detectors/  secret rules (with validators) and the check catalog
 internal/probe/      read-only backend checks
 internal/repo/       --repo mode: file walker, .gitignore, source-level checks
+internal/baseline/   accepted findings for --baseline
 internal/report/     terminal, JSON and SARIF output
 internal/model/      shared types
 internal/buildinfo/  version injected via ldflags
@@ -478,9 +529,12 @@ Checks that are not regex rules (probes, repo checks) are listed in
 
 * Detection depends on config being readable in the JavaScript bundle. Heavily
   obfuscated or server-rendered apps may not expose it.
-* `--depth` only discovers pages through HTML `<a href>` links and one level of
-  `sitemap.xml`; it does not execute JavaScript or log in, so pages behind
-  authentication are not reachable.
+* `--depth` only discovers pages through HTML `<a href>` links and the sitemap.
+  Keydra does not execute JavaScript or log in by itself; pass a session with
+  `--cookie` or `--header` to reach pages behind a login.
+* Supabase no longer lists tables for the public key, so only tables and buckets
+  named in client code are checked. Add others with `--tables`. The storage check
+  has been tested against mock servers only.
 * Convex function names are often not recoverable from modern bundles
   (`api.module.fn` property chains), so URL mode only probes the string-style
   references it can find. Use `--repo` for Convex projects.
@@ -494,11 +548,10 @@ Checks that are not regex rules (probes, repo checks) are listed in
 
 ## Roadmap
 
-* Supabase RPC functions and storage bucket exposure
-* Line numbers in findings (and in SARIF)
-* Authenticated scanning (cookie/header) for pages behind a login
-* Nested sitemap indexes
-* More detectors: Cloudflare, Vercel, Railway, PlanetScale, Resend domains
+* `.env` files that are ignored now but already committed
+* Supabase views that bypass Row Level Security
+* Baselines for URL mode
+* Live validation for more providers
 
 ## Credits and license
 

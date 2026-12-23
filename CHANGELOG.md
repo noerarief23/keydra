@@ -6,6 +6,44 @@ follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-23
+
+First release of the `noerarief23/keydra` fork. The module path is now
+`github.com/noerarief23/keydra`.
+
+### Added
+
+- Line numbers in repo mode: `file:line` in text, `line` in JSON and a real
+  `startLine` in SARIF.
+- `--write-baseline` and `--baseline` accept existing findings so only new ones
+  fail a build, and a `keydra:ignore` comment skips a single line.
+- `--cookie`, `--header` and `--header-file` scan pages behind a login. The
+  headers are only sent to the exact origin of the target.
+- `supabase-storage-listable`: buckets whose files anyone can list.
+- `supabase-function-exposed`: `security definer` functions anyone can call.
+- Detectors for Cloudflare, Vercel, PlanetScale, OpenRouter, xAI, Replicate,
+  Supabase account tokens, webhook signing secrets and current Notion tokens.
+  `--validate` also covers OpenRouter, Replicate and Supabase account tokens.
+- Sitemap indexes are followed one level deep (up to 10 sitemaps).
+
+### Changed
+
+- Repo mode no longer claims that every secret "ships to the browser", and says
+  "found in source code" instead.
+- Supabase refuses to list tables for the public key since April 2026. Keydra
+  treats that as normal and also reads table names from REST URLs in client code.
+- `supabase-rls-missing` explains the explicit `GRANT` that new tables need.
+- Open-policy findings name the policy, so two on one table are both reported.
+
+### Fixed
+
+- `.gitignore` files in subfolders and `**` patterns are honored.
+- Firebase rules with no condition (`allow read;`) are reported, and rules inside
+  comments are not.
+- With several Supabase projects in one app, each is probed with its own key.
+- `supabase-service-key-exposed` now says where the key is, and the same key is
+  no longer reported twice.
+
 ## [1.1.0] — 2026-11-18
 
 ### Added
@@ -82,6 +120,7 @@ you deploy — with a copy-paste fix for every finding.
 - Provider validation endpoints follow public docs and may need adjustment
   if a provider changes its API (such results surface as "unverified").
 
-[Unreleased]: https://github.com/drau6/keydra/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/noerarief23/keydra/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/noerarief23/keydra/releases/tag/v1.2.0
 [1.1.0]: https://github.com/drau6/keydra/releases/tag/v1.1.0
 [1.0.0]: https://github.com/drau6/keydra/releases/tag/v1.0.0
